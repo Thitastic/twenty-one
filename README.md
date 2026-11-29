@@ -1,0 +1,3 @@
+# Twenty One — Trump & Curses
+Copy files over the previous project; keep public assets. npm install; npm run dev.
+18 Binds with level-specific HP. Each Large Bind receives one random curse, fixed for that encounter. HP curse rounds upward; double draw respects five-card cap. Enchant inventory and shop pack removed. Trump items require selection and Use before consumption or target selection; Escape or outside cancels. Common bronze, Rare silver, Epic gold, Legendary bright gold. Missing artwork uses a symbol. Existing special-card scoring code remains dormant with a standard deck. No runtime PixiJS verification performed.
