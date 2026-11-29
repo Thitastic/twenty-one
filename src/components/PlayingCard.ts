@@ -10,9 +10,9 @@ const textures = new Map<string, Texture>();
 
 export async function loadCardAssets() {
   try {
-    const font = new FontFace('Oranienbaum', 'url(/fonts/Oranienbaum-Regular.ttf)');
+    const font = new FontFace('OranienViet', 'url(/fonts/OranienViet-Regular.ttf)');
     document.fonts.add(await font.load());
-  } catch { console.warn('Missing Oranienbaum font'); }
+  } catch { console.warn('Missing OranienViet font'); }
   const paths = ['/assets/deck/default.png', ...Object.keys(symbols).map(s => `${root}${s}.png`), ...Object.values(faces).flatMap(f => Object.keys(symbols).map(s => `${root}${f}-of-${s}.png`))];
   await Promise.all(paths.map(async path => {
     try { textures.set(path, await Assets.load<Texture>(path)); }
@@ -128,7 +128,7 @@ export class PlayingCard extends Container {
         back.mask = mask;
       } else {
         this.body.addChild(new Graphics().roundRect(5, 5, w - 10, h - 10, 6).fill(0x873b2c).stroke({ color: 0xd5b477, width: 2 }));
-        const t = new Text({ text: '✦', style: { fontFamily: 'Oranienbaum, Georgia, serif', fontSize: 52, fill: 0xf3cd8f } });
+        const t = new Text({ text: '✦', style: { fontFamily: 'OranienViet, Georgia, serif', fontSize: 52, fill: 0xf3cd8f } });
         t.anchor.set(.5); t.position.set(w / 2, h / 2); this.body.addChild(t);
       }
       return;
@@ -139,22 +139,22 @@ export class PlayingCard extends Container {
     const path = face ? `${root}${face}-of-${suit}.png` : `${root}${suit}.png`;
     if (!this.art(path, w / 2, h / 2, face ? 94 : 48, face ? 125 : 54, false, true)) {
       const value = face ? `${rank}\n${symbols[suit]}` : symbols[suit];
-      const makeText = (fill: number) => new Text({ text: value, style: { fontFamily: 'Oranienbaum, Georgia, serif', fontSize: face ? 35 : 52, fill, align: 'center' } });
+      const makeText = (fill: number) => new Text({ text: value, style: { fontFamily: 'OranienViet, Georgia, serif', fontSize: face ? 35 : 52, fill, align: 'center' } });
       const shadow = makeText(0x34251b);
       shadow.anchor.set(.5); shadow.position.set(58.5, 83.5); shadow.alpha = .34; shadow.filters = [this.artBlur];
       this.artShadow = shadow; this.body.addChild(shadow);
       const t = makeText(color); t.anchor.set(.5); t.position.set(w / 2, h / 2); this.body.addChild(t);
     }
-    const corner = () => new Text({ text: rank, style: { fontFamily: 'Oranienbaum, Georgia, serif', fontSize: 24, fill: color } });
+    const corner = () => new Text({ text: rank, style: { fontFamily: 'OranienViet, Georgia, serif', fontSize: 24, fill: color } });
     const a = corner(); a.position.set(8, 3); this.body.addChild(a);
     const b = corner(); b.position.set(w - 8, h - 3); b.rotation = Math.PI; this.body.addChild(b);
-    if(this.card.owner==='player' && this.card.buff){const buff=new Text({text:tr(this.card.buff==='hologram'?`Hologram ${this.card.delta??0}`:this.card.buff==='mirror'?'Mirror':'Lucky'),style:{fontFamily:'Oranienbaum',fontSize:13,fill:0xffffff}});buff.anchor.set(.5);buff.position.set(56,135);this.body.addChild(new Graphics().roundRect(12,125,88,20,4).fill(0x426e67),buff);}
+    if(this.card.owner==='player' && this.card.buff){const buff=new Text({text:tr(this.card.buff==='hologram'?`Hologram ${this.card.delta??0}`:this.card.buff==='mirror'?'Mirror':'Lucky'),style:{fontFamily:'OranienViet',fontSize:13,fill:0xffffff}});buff.anchor.set(.5);buff.position.set(56,135);this.body.addChild(new Graphics().roundRect(12,125,88,20,4).fill(0x426e67),buff);}
     if(this.card.rank==='A'&&this.card.aceOne){
-      const badge=new Text({text:tr('1 POINT'),style:{fontFamily:'Oranienbaum, Georgia, serif',fontSize:13,fill:0xffe8b4}});badge.anchor.set(.5);badge.position.set(56,119);
+      const badge=new Text({text:tr('1 POINT'),style:{fontFamily:'OranienViet, Georgia, serif',fontSize:13,fill:0xffe8b4}});badge.anchor.set(.5);badge.position.set(56,119);
       this.body.addChild(new Graphics().roundRect(3,3,106,154,7).stroke({color:0xbc883c,width:2}).roundRect(19,109,74,20,5).fill(0x634722).stroke({color:0xe8b85e,width:1}),badge);
     }
     if(this.crownActive && !this.card.nullified && face){
-      const badge=new Text({text:'1 / 11',style:{fontFamily:'Oranienbaum, Georgia, serif',fontSize:14,fill:0xffe8b4}});
+      const badge=new Text({text:'1 / 11',style:{fontFamily:'OranienViet, Georgia, serif',fontSize:14,fill:0xffe8b4}});
       badge.anchor.set(.5);badge.position.set(56,119);
       const crown=new Graphics().poly([43,98,41,88,49,92,56,84,63,92,71,88,69,98]).fill(0xeac36b).stroke({color:0x79501c,width:1});
       this.body.addChild(new Graphics().roundRect(3,3,106,154,7).stroke({color:0xd5a747,width:2}).roundRect(19,108,74,22,5).fill(0x634722).stroke({color:0xe8b85e,width:1}),crown,badge);

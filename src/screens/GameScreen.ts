@@ -12,7 +12,7 @@ import { PlayingCard, loadCardAssets } from '../components/PlayingCard';
 import { makeDeck, evaluate, label, hasCrown, suits, ranks, key, type Card } from '../game/rules';
 import { PLAYER_HP, LEVELS, STAND_LIMIT, BASE_STAKE, BINDS, roundDamage, bossMaxHP, rollCurse, playerStandLimit, nullifyRandom, type Curse } from '../game/campaign';
 
-const FONT = 'Oranienbaum, Georgia, serif';
+const FONT = 'OranienViet, Georgia, serif';
 const LEFT = 220;
 
 const TABLE_W = 748;

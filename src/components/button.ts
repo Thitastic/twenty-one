@@ -3,7 +3,7 @@ import {goldCoin} from './GoldCoin';
 import {tr,watchLanguage} from '../game/i18n';
 import { Assets, Container, Graphics, Rectangle, Sprite, Text, Texture, Ticker } from 'pixi.js';
 
-export const FONT = 'Oranienbaum, Georgia, Arial, serif';
+export const FONT = 'OranienViet, Georgia, Arial, serif';
 
 export type ButtonSize = 'sm' | 'md' | 'lg';
 
@@ -35,7 +35,7 @@ function loadTexture(path: string) {
 }
 
 export class Button extends Container {
-  readonly label: Text;
+  readonly labelText: Text;
   private readonly backgroundLayer = new Container();
   private readonly flash: Graphics;
   private hovered = false;
@@ -58,16 +58,16 @@ export class Button extends Container {
     this.hitArea = new Rectangle(-w / 2, -h / 2, w, h);
     const fallback = new Graphics().roundRect(-w / 2, -h / 2, w, h, radius).fill(0xc9a66c);
     this.backgroundLayer.addChild(fallback);
-    this.label = new Text({ text: tr(title), style: {
+    this.labelText = new Text({ text: tr(title), style: {
       fontFamily: FONT, fontSize: options.fontSize ?? preset.fontSize, fill: options.textColor ?? 0x193a32,
     } });
     const off=watchLanguage(()=>{if(!this.destroyed)this.setText(this.title);});this.once('destroyed',off);
-    this.label.anchor.set(.5);
+    this.labelText.anchor.set(.5);
     this.textYOffset = preset.textYOffset;
-    this.label.y = this.textYOffset;
+    this.labelText.y = this.textYOffset;
     // Preserve child indices used by existing GameScreen code: background 0, label 1.
     this.backgroundLayer.scale.set(1.5);
-    this.addChild(this.backgroundLayer, this.label);
+    this.addChild(this.backgroundLayer, this.labelText);
     this.coinSize = Math.round((options.fontSize ?? preset.fontSize)*.95);
     if(options.coin) this.coinIcon=goldCoin(this,0,this.textYOffset,this.coinSize);
     this.layoutLabel();
@@ -99,14 +99,14 @@ export class Button extends Container {
     Ticker.shared.add(this.tick, this);
   }
 
-  setText(title: string) { this.title=title; this.label.text = tr(title); this.layoutLabel(); return this; }
+  setText(title: string) { this.title=title; this.labelText.text = tr(title); this.layoutLabel(); return this; }
   private layoutLabel(){
     const gap=4*this.zoom;
     const iconWidth=this.coinSize*this.zoom;
-    this.label.x=this.coinIcon?-(iconWidth+gap)/2:0;
+    this.labelText.x=this.coinIcon?-(iconWidth+gap)/2:0;
     if(this.coinIcon){
       this.coinIcon.scale.set(this.zoom);
-      this.coinIcon.position.set(this.label.x+this.label.width/2+gap+iconWidth/2,this.label.y);
+      this.coinIcon.position.set(this.labelText.x+this.labelText.width/2+gap+iconWidth/2,this.labelText.y);
     }
   }
   setDisabled(disabled: boolean) {
@@ -125,9 +125,9 @@ export class Button extends Container {
     this.zoom += ((this.pressed ? .94 : this.hovered ? 1.045 : 1) - this.zoom) * ease;
     this.lift += ((this.pressed ? 2 : this.hovered ? -1 : 0) - this.lift) * ease;
     this.backgroundLayer.scale.set(this.zoom * 1.5);
-    this.label.scale.set(this.zoom);
+    this.labelText.scale.set(this.zoom);
     this.backgroundLayer.y = this.lift;
-    this.label.y = this.lift + this.textYOffset * this.zoom;
+    this.labelText.y = this.lift + this.textYOffset * this.zoom;
     this.layoutLabel();
     this.flashAmount *= Math.exp(-dt / 110);
     this.flash.alpha = enabled ? Math.max(this.hovered ? .075 : 0, this.flashAmount) : 0;
