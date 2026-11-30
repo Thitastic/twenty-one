@@ -1,3 +1,4 @@
+import {mobileMode} from './MobileControls';
 import {clearChildren} from '../utils/display';
 import {tr} from '../game/i18n';
 import { Assets, BlurFilter, Container, Graphics, Sprite, Text, Texture, Ticker } from 'pixi.js';
@@ -137,15 +138,15 @@ export class PlayingCard extends Container {
     const color = ['heart', 'diamond'].includes(suit) ? 0xa63124 : 0x303b38;
     const face = faces[rank];
     const path = face ? `${root}${face}-of-${suit}.png` : `${root}${suit}.png`;
-    if (!this.art(path, w / 2, h / 2, face ? 94 : 48, face ? 125 : 54, false, true)) {
+    if (!this.art(path, w / 2, h / 2, face ? (mobileMode()?70:94) : (mobileMode()?37:48), face ? (mobileMode()?94:125) : (mobileMode()?42:54), false, true)) {
       const value = face ? `${rank}\n${symbols[suit]}` : symbols[suit];
-      const makeText = (fill: number) => new Text({ text: value, style: { fontFamily: 'OranienViet, Georgia, serif', fontSize: face ? 35 : 52, fill, align: 'center' } });
+      const makeText = (fill: number) => new Text({ text: value, style: { fontFamily: 'OranienViet, Georgia, serif', fontSize: mobileMode() ? (face?29:38) : (face?35:52), fill, align: 'center' } });
       const shadow = makeText(0x34251b);
       shadow.anchor.set(.5); shadow.position.set(58.5, 83.5); shadow.alpha = .34; shadow.filters = [this.artBlur];
       this.artShadow = shadow; this.body.addChild(shadow);
       const t = makeText(color); t.anchor.set(.5); t.position.set(w / 2, h / 2); this.body.addChild(t);
     }
-    const corner = () => new Text({ text: rank, style: { fontFamily: 'OranienViet, Georgia, serif', fontSize: 24, fill: color } });
+    const corner = () => new Text({ text: rank, style: { fontFamily: 'OranienViet, Georgia, serif', fontSize: mobileMode()?36:24, fill: color } });
     const a = corner(); a.position.set(8, 3); this.body.addChild(a);
     const b = corner(); b.position.set(w - 8, h - 3); b.rotation = Math.PI; this.body.addChild(b);
     if(this.card.owner==='player' && this.card.buff){const buff=new Text({text:tr(this.card.buff==='hologram'?`Hologram ${this.card.delta??0}`:this.card.buff==='mirror'?'Mirror':'Lucky'),style:{fontFamily:'OranienViet',fontSize:13,fill:0xffffff}});buff.anchor.set(.5);buff.position.set(56,135);this.body.addChild(new Graphics().roundRect(12,125,88,20,4).fill(0x426e67),buff);}

@@ -39,7 +39,7 @@ export class TrumpCard extends Container {
     this.size = w;
     const [dark, mid, light] = metal[item.rarity as keyof typeof metal] ?? metal.Common;
 
-    this.hitArea = new Rectangle(0, 0, w, w);
+    this.hitArea = new Rectangle(-3, -3, w+6, w+6);
 
     this.shadow.roundRect(-w / 2, -w / 2, w, w, 7).fill(0x000000);
     this.shadow.alpha = 0.5;
@@ -113,14 +113,15 @@ export class TrumpCard extends Container {
       this.pressed = false;
       this.hideTooltip();
     });
-    this.on('pointerdown', () => {
+    this.on('pointerdown', (e) => {
       this.pressed = true;
+      if(e.pointerType==='touch')this.showTooltip(e);
     });
-    this.on('pointerup', () => {
-      this.pressed = false;
+    this.on('pointerup', (e) => {
+      this.pressed = false; if(e.pointerType==='touch')this.hideTooltip();
     });
     this.on('pointerupoutside', () => {
-      this.pressed = false;
+      this.pressed = false; this.hideTooltip();
     });
 
     Ticker.shared.add(this.tick, this);

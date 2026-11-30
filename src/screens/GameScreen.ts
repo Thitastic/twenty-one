@@ -1,3 +1,6 @@
+import {mobileMode} from '../components/MobileControls';
+import {dragToDiscard} from '../utils/drag';
+import {chooseLegendary} from '../components/LegendaryChoice';
 import {gameSpeed} from '../game/settings';
 import {playSound} from '../utils/audio';
 import {clearChildren} from '../utils/display';
@@ -10,7 +13,7 @@ import {random, newSeed, setSeed, normalizeSeed, validSeed, getRandomState, rest
 import { Application, Assets, Container, Graphics, Rectangle, Sprite, Text, Texture } from 'pixi.js';
 import { PlayingCard, loadCardAssets } from '../components/PlayingCard';
 import { makeDeck, evaluate, label, hasCrown, suits, ranks, key, type Card } from '../game/rules';
-import { PLAYER_HP, LEVELS, STAND_LIMIT, BASE_STAKE, BINDS, roundDamage, bossMaxHP, rollCurse, playerStandLimit, nullifyRandom, type Curse } from '../game/campaign';
+import { PLAYER_HP, LEVELS, STAND_LIMIT, BASE_STAKE, BINDS, roundDamage, shieldDamage, bossMaxHP, rollCurse, playerStandLimit, nullifyHighest, type Curse } from '../game/campaign';
 
 const FONT = 'OranienViet, Georgia, serif';
 const LEFT = 220;
@@ -24,8 +27,8 @@ import {goldCoin,layoutGoldCoin} from '../components/GoldCoin';
 import {createGoldText} from '../components/ui';
 import {StakeChips,type ChipKind} from '../components/StakeChips';
 import {RunState} from '../game/state';
-import {upgradeTrump} from '../game/vouchers';
-import {trump,randomItem,sellPrice,type Item} from '../game/catalog';
+import {jesterInterest} from '../game/vouchers';
+import {trump,randomItem,sellPrice,occupiedSlots,passiveTrump,cruciblePool,crucibleSlots,cruciblePreview,growCrucibles,type Item} from '../game/catalog';
 import {itemCard} from '../components/ItemCard';
 import {TrumpMotion} from '../components/TrumpMotion';
 import {bindScreen} from './BindScreen';
@@ -93,6 +96,7 @@ export async function gameScreen() {
     const c = new PlayingCard({ rank: 'A', suit: 'spade' }, true);
     c.setAnimationEnabled(false); c.position.set(i * 2, -i * 4); pile.addChild(c); pileCards.push(c);
   }
+  const revealedPile=new Container();pile.addChild(revealedPile);revealedPile.eventMode='none';let revealSignature='';
   pile.eventMode = 'static'; pile.cursor = 'pointer';
   deckHint.eventMode = 'static'; deckHint.cursor = 'pointer';
 
@@ -139,26 +143,47 @@ export async function gameScreen() {
   let lastUsedTrump:Partial<Record<Side,Item>>={};
   const bossTrumpLimit=()=>3+(bossExtraRounds>0?1:0);
   const bossSlot=(i:number)=>({x:275+i*55,y:64});
-  const playerTrumpSize=74;
-  const playerSlot=(i:number)=>({x:1033+(i%3)*82,y:132+Math.floor(i/3)*86});
+  const playerTrumpSize=mobileMode()?66:58;
+  const playerSlot=(i:number)=>({x:1033+(i%3)*82,y:116+Math.floor(i/3)*(mobileMode()?70:62)});
   const pinSize=32;
   const pinSlot=(side:Side,i:number)=>({x:1008+(i%7)*36,y:(side==='player'?453:555)+Math.floor(i/7)*36});
   const effectSide=(item:Item):Side=>bossEffects.has(item)?'boss':'player';
   const effectIds=(side:Side)=>[...new Set(run.active.filter(item=>effectSide(item)===side).map(item=>item.id))];
   const effectSlot=(side:Side,id:string)=>pinSlot(side,effectIds(side).indexOf(id));
   const owned=(id:string,side:Side)=>run.active.some(i=>i.id===id&&(bossEffects.has(i)===(side==='boss')));
+  function syncSlots(){run.extra=owned('satchel','player')?1:0;bossExtraRounds=owned('satchel','boss')?1:0;}
   const roundRules=()=>({...run.rules,crown:false,crownSides:{player:owned('crown','player'),boss:owned('crown','boss')}});
-  function resetBindRewards(){bindStats={wins:0,blackjacks:0,five:0,noDamage:true,faustGold:0};rewardPaid=false;bindStarted=false;bossTrump=[];drawCount={player:0,boss:0};pending={player:[],boss:[]};bossEffects.clear();bossHiddenSlot=-1;lastUsedTrump={};bossExtraRounds=0;}
-  async function deliver(side:Side){
-    const bag=side==='player'?run.trump:bossTrump;
-    while(pending[side].length&&bag.length<(side==='player'?run.trumpLimit:bossTrumpLimit())){
-      const item=pending[side].shift()!,i=bag.length;bag.push(item);
-      if(side==='player')hiddenSlot=i;else bossHiddenSlot=i;
-      refresh();try{await motion.receive(item,side==='player'?playerSlot(i):bossSlot(i),side==='player'?playerTrumpSize:48);}
-      finally{hiddenSlot=-1;bossHiddenSlot=-1;refresh();}
-    }
+  function resetBindRewards(newRun=false){bindStats={wins:0,blackjacks:0,five:0,noDamage:true,faustGold:0};rewardPaid=false;bindStarted=false;bossTrump=[];drawCount={player:newRun?0:drawCount.player,boss:0};pending={player:[],boss:[]};bossEffects.clear();bossHiddenSlot=-1;lastUsedTrump={};bossExtraRounds=0;run.extra=0;}
+  const bossBlockedIds=['cocoon','market','oracle','lantern','infernal'];
+  const bossGrantPool=()=>trump.filter(t=>!bossBlockedIds.includes(t.id));
+  function sideSlotLimit(side:Side){return side==='player'?run.trumpLimit:bossTrumpLimit();}
+  function sideBag(side:Side){return side==='player'?run.trump:bossTrump;}
+  function hasTrumpSpace(side:Side,count=1){return occupiedSlots(sideBag(side))+count<=sideSlotLimit(side);}
+  async function grantTrump(side:Side,item?:Item){
+    const bag=sideBag(side);
+    if(!hasTrumpSpace(side)) return false;
+    let card={...(item??randomItem(trump))};
+    if(side==='boss'&&bossBlockedIds.includes(card.id)) card={...randomItem(bossGrantPool())};
+    const i=bag.length;
+    bag.push(card);
+    if(side==='player')hiddenSlot=i;else bossHiddenSlot=i;
+    refresh();
+    try{await motion.receive(card,side==='player'?playerSlot(i):bossSlot(i),side==='player'?playerTrumpSize:48);}
+    finally{hiddenSlot=-1;bossHiddenSlot=-1;refresh();}
+    return true;
   }
-  async function countDraw(side:Side){const hp=side==='player'?playerHP:bossHP;if(hp===1&&owned('lifeline',side)&&random()<.2)pending[side].push(randomItem(trump));if(++drawCount[side]%(side==='player'?run.drawInterval:5)===0)pending[side].push(randomItem(trump));if(pending[side].length)await deliver(side);}
+  async function deliver(side:Side){
+    while(pending[side].length&&hasTrumpSpace(side)){
+      const card=pending[side].shift()!;
+      await grantTrump(side,card);
+    }
+    if(!hasTrumpSpace(side)) pending[side]=[];
+  }
+  async function countDraw(side:Side){
+    const hp=side==='player'?playerHP:bossHP;
+    if(hp*2<(side==='player'?run.maxHP:bossMaxHP(level,bind,run.curse))&&owned('lifeline',side)&&random()<.25&&hasTrumpSpace(side)) await grantTrump(side,randomItem(trump));
+    if(++drawCount[side]%(side==='player'?run.drawInterval:5)===0&&hasTrumpSpace(side)) await grantTrump(side,randomItem(trump));
+  }
 
     let flyingPin:string|undefined;
   let breakingPin:number|undefined;
@@ -170,12 +195,13 @@ export async function gameScreen() {
   const useButton=createButton(scene,'Use',1055,381,()=>{}, { size: 'sm', width: 76 });
   const sellButton=createButton(scene,'Sell',1175,381,()=>{}, { size: 'sm', width: 76, coin:true });
   sellButton.removeAllListeners('pointertap');sellButton.on('pointertap',e=>{e.stopPropagation();void sellSelected();});sellButton.visible=false;
-  async function sellSelected(){if(!selection||selection.armed||busy||phase!=='player'||modal.visible)return;const item=selection.item;selection=undefined;promptLabel.text=tr('');busy=true;try{if(run.sell(item)){refresh();await deliver('player');}}finally{busy=false;refresh();}}
+  async function sellSelected(){if(!selection||selection.armed||busy||phase!=='player'||modal.visible)return;const item=selection.item;selection=undefined;promptLabel.text=tr('');busy=true;try{const choice=item.id==='cocoon'&&(item.charges??0)>=4?await chooseLegendary(scene,cruciblePool(item)):undefined;if(run.sell(item,choice)){refresh();await deliver('player');}}finally{busy=false;refresh();}}
   useButton.removeAllListeners('pointertap');
   useButton.on('pointertap',e=>{e.stopPropagation();activate();});
   useButton.visible=false;
   function cancel(){selection=undefined;promptLabel.text=tr('');refresh();}
   scene.eventMode='static';scene.hitArea=new Rectangle(0,0,W,H);scene.on('pointertap',e=>{if(!selection)return;let node:Container|null=e.target as Container;while(node&&node!==scene){if(node===inventory||node===useButton||node===sellButton||node===playerLayer||node===bossLayer)return;node=node.parent;}cancel();});
+  let oracleRevealed=new Set<string>();
   let lastDraw:Card|undefined;
   let discarded:Card[]=[];
   let screen:Container|undefined;
@@ -184,8 +210,8 @@ export async function gameScreen() {
   let inMenu=true;
   function checkpoint(where:SaveScreen,shop?:ShopSave){
     const snapshot:GameSave={version:1,screen:where,seed,rng:getRandomState(),level,bind,playerHP,bossHP,levelCurse,
-      run:{gold:run.gold,deck:run.deck,trump:run.trump,curse:run.curse,active:run.active,extra:run.extra,voucherLevel:run.voucherLevel,voucherOffer:run.voucherOffer,vouchers:[...run.vouchers]},
-      starterPending,bindStarted,rewardPaid,bindStats,bossTrump,drawCount,pending,bossEffects:run.active.flatMap((item,i)=>bossEffects.has(item)?[i]:[]),lastUsedTrump,bossExtraRounds,
+      run:{gold:run.gold,deck:run.deck,trump:run.trump,curse:run.curse,active:run.active,extra:run.extra,permSlots:run.permSlots,voucherLevel:run.voucherLevel,voucherOffer:run.voucherOffer,vouchers:[...run.vouchers]},
+      starterPending,bindStarted,rewardPaid,bindStats,bossTrump,drawCount,pending,bossEffects:run.active.flatMap((item,i)=>bossEffects.has(item)?[i]:[]),lastUsedTrump,bossExtraRounds,oracleRevealed:[...oracleRevealed],
       deck,player,boss,discarded,hidden:bossViews.filter(v=>v.faceDown).map(v=>key(v.card)),lastDrawIndex:lastDraw?player.indexOf(lastDraw):-1,
       drawingClosed,bossDrawingClosed,playerEndConfirmed,bossEndConfirmed,playerStands,bossStands,outcome,shop};
     // Clone to keep the last completed action independent of in-flight mutations.
@@ -202,10 +228,10 @@ export async function gameScreen() {
     inMenu=false;screen?.destroy({children:true});screen=undefined;
     const s=JSON.parse(JSON.stringify(saved)) as GameSave;
     seed=s.seed;restoreRandomState(s.rng);Object.assign(run,new RunState(),s.run,{curse:s.run.curse,voucherOffer:s.run.voucherOffer,vouchers:new Set(s.run.vouchers)});
-    level=s.level;bind=s.bind;playerHP=s.playerHP;bossHP=s.bossHP;levelCurse=s.levelCurse;
+    level=s.level;run.level=level;bind=s.bind;playerHP=s.playerHP;bossHP=s.bossHP;levelCurse=s.levelCurse;
     starterPending=s.starterPending;bindStarted=s.bindStarted;rewardPaid=s.rewardPaid;bindStats={...s.bindStats,noDamage:s.bindStats.noDamage??(!s.bindStarted),faustGold:s.bindStats.faustGold??0};bossTrump=s.bossTrump;drawCount=s.drawCount;pending=s.pending;lastUsedTrump=s.lastUsedTrump??{};bossExtraRounds=s.bossExtraRounds??0;
-    bossEffects.clear();s.bossEffects.forEach(i=>{if(run.active[i])bossEffects.add(run.active[i]);});
-    deck=s.deck;player=s.player;boss=s.boss;discarded=s.discarded;lastDraw=player[s.lastDrawIndex];
+    bossEffects.clear();s.bossEffects.forEach(i=>{if(run.active[i])bossEffects.add(run.active[i]);});syncSlots();
+    deck=s.deck;oracleRevealed=new Set(s.oracleRevealed??[]);player=s.player;boss=s.boss;discarded=s.discarded;lastDraw=player[s.lastDrawIndex];
     drawingClosed=s.drawingClosed;bossDrawingClosed=s.bossDrawingClosed;playerEndConfirmed=s.playerEndConfirmed??s.drawingClosed;bossEndConfirmed=s.bossEndConfirmed??s.bossDrawingClosed;playerStands=s.playerStands;bossStands=s.bossStands;outcome=s.outcome;
     selection=undefined;promptLabel.text='';status.text='';statusWithCoin='';busy=false;phase='done';settlementChips=false;hiddenSlot=-1;bossHiddenSlot=-1;flyingPin=undefined;breakingPin=undefined;
     modal.visible=false;clearChildren(grid);bossNotice.reset();playerNotice.reset();
@@ -225,8 +251,8 @@ export async function gameScreen() {
   function resetRun(value:string){
     const requested=normalizeSeed(value);if(requested&&!validSeed(requested))return;
     seed=requested||newSeed(); setSeed(seed);
-    starterPending=true; resetBindRewards(); Object.assign(run,new RunState()); run.curse=undefined; run.add(randomItem(trump)); levelCurse=rollCurse(2);
-    level=1; bind=0; playerHP=PLAYER_HP; bossHP=bossMaxHP(1,0);
+    starterPending=true; resetBindRewards(true); Object.assign(run,new RunState()); run.curse=undefined; run.add(randomItem(trump)); levelCurse=rollCurse(2);
+    level=1; run.level=level; bind=0; playerHP=PLAYER_HP; bossHP=bossMaxHP(1,0);
     deck=[];player=[];boss=[];discarded=[];lastDraw=undefined;selection=undefined;lastUsedTrump={};bossExtraRounds=0;
     clearChildren(playerLayer);clearChildren(bossLayer);playerViews.length=0;bossViews.length=0;modal.visible=false;clearChildren(grid);
     drawingClosed=false;bossDrawingClosed=false;playerEndConfirmed=false;bossEndConfirmed=false;playerStands=0;bossStands=0;
@@ -234,6 +260,7 @@ export async function gameScreen() {
   }
   function showRewards(restoring=false){
     if(rewardPaid&&!restoring)return;
+    if(!rewardPaid)bindStats.interest=run.vouchers.has('jester')?jesterInterest(run.gold):0;
     const reward=bindGold(bind,bindStats);
     const before=rewardPaid?run.gold-reward.payable:run.gold;
     if(!rewardPaid){rewardPaid=true;run.gold+=reward.payable;}
@@ -241,27 +268,35 @@ export async function gameScreen() {
     screen=rewardScreen(app.stage,level,BINDS[bind].name,bindStats,reward,before,outcome==='victory',()=>{if(outcome==='victory'){deleteSave();latestSave=undefined;showMenu();}else showShop();},showMenu);
     resize();
   }
-  function showShop(saved?:ShopSave){scene.visible=false;screen?.destroy({children:true});screen=shopScreen(app.stage,run,()=>{screen?.destroy({children:true});screen=undefined;bind++;if(bind===BINDS.length){bind=0;level++;levelCurse=rollCurse(2);}resetBindRewards();run.resetRound();run.curse=bind===2?levelCurse:undefined;bossHP=bossMaxHP(level,bind,run.curse);outcome='playing';showBinds();},level,{get:()=>playerHP,heal:amount=>{const before=playerHP;playerHP=Math.min(run.maxHP,playerHP+amount);return playerHP-before;}},saved,state=>checkpoint('shop',state),showMenu);resize();}
+  function showShop(saved?:ShopSave){scene.visible=false;screen?.destroy({children:true});screen=shopScreen(app.stage,run,()=>{screen?.destroy({children:true});screen=undefined;bind++;if(bind===BINDS.length){bind=0;level++;levelCurse=rollCurse(2);}run.level=level;resetBindRewards();run.resetRound();run.curse=bind===2?levelCurse:undefined;bossHP=bossMaxHP(level,bind,run.curse);outcome='playing';showBinds();},level,{get:()=>playerHP,heal:amount=>{const before=playerHP;playerHP=Math.min(run.maxHP,playerHP+amount);return playerHP-before;}},saved,state=>checkpoint('shop',state),showMenu);resize();}
   function refreshInventory(){
     clearChildren(inventory);
     goldLabel.set(`${run.gold}`);
-    createText(inventory,`TRUMP CARDS · ${run.trump.length}/${run.trumpLimit}`,1115,82,17);
-    createText(inventory,`Draws: ${drawCount.player%run.drawInterval}/${run.drawInterval}${pending.player.length?' · Pending '+pending.player.length:''}`,1115,273,13);
+    createText(inventory,`TRUMP CARDS · ${run.trumpUsed}/${run.trumpLimit}`,1115,82,17);
+    createText(inventory,`Draws: ${drawCount.player%run.drawInterval}/${run.drawInterval}`,1115,273,13);
     createText(inventory,'BOSS TRUMPS',330,29,13);
-    for(let i=0;i<bossTrumpLimit();i++){
+    for(let i=0;i<Math.max(bossTrumpLimit(),bossTrump.length);i++){
       const {x,y}=bossSlot(i);inventory.addChild(new Graphics().roundRect(x-24,y-24,48,48,5).stroke({color:0x527367,width:1}));
       if(bossTrump[i]&&i!==bossHiddenSlot){const v=itemCard(inventory,bossTrump[i],x-24,y-24,48,()=>{});v.removeAllListeners('pointertap');}
     }
-    createText(inventory,`Draws: ${drawCount.boss%5}/5${pending.boss.length?' · Pending '+pending.boss.length:''}`,475,44,13);
+    createText(inventory,`Draws: ${drawCount.boss%5}/5`,560,44,13);
 
-    for(let i=0;i<run.trumpLimit;i++){
+    for(let i=0;i<Math.max(run.trumpLimit,run.trumpUsed);i++){
       const size=playerTrumpSize;const slot=playerSlot(i),x=slot.x-size/2,y=slot.y-size/2;
       inventory.addChild(new Graphics().roundRect(x,y,size,size,5).stroke({color:0x527367,width:1}));
-      const item=run.trump[i];
+      const item=crucibleSlots(run.trump)[i];
       if(item && i!==hiddenSlot){
-        const v=itemCard(inventory,item,x,y,size,()=>{});
+        const v=itemCard(inventory,cruciblePreview(item),x,y,size,()=>{});
+        v.hitArea=new Rectangle(-7,-2,size+14,size+4);
         v.removeAllListeners('pointertap');
-        v.on('pointertap',e=>{e.stopPropagation();selectItem(item);});
+        const ready=()=>!busy&&phase==='player'&&!modal.visible&&!selection?.armed&&run.trump.includes(item);
+        const useZone=new Rectangle(1001,355,108,52),sellZone=new Rectangle(1121,355,108,52);
+        const useHighlight=new Graphics(),sellHighlight=new Graphics();useHighlight.eventMode=sellHighlight.eventMode='none';inventory.addChild(useHighlight,sellHighlight);
+        const paint=(art:Graphics,zone:Rectangle,over:boolean)=>{art.clear();if(over)art.roundRect(zone.x,zone.y,zone.width,zone.height,8).stroke({color:0xffe29a,width:3});};
+        const drop=(use:boolean)=>{if(!ready()||(use&&passiveTrump(item)))return;selection={item,armed:false};if(use)void activate();else void sellSelected();};
+        const wasDragged=dragToDiscard(v,inventory,useZone,over=>paint(useHighlight,useZone,over&&!passiveTrump(item)),()=>drop(true),{zone:sellZone,onHover:over=>paint(sellHighlight,sellZone,over),onDrop:()=>drop(false)},ready);
+        v.on('pointertap',e=>{e.stopPropagation();if(!wasDragged()&&ready())selectItem(item);});
+        if(item.id==='cocoon'){const b=new Graphics().roundRect(x+size-18,y,18,16,4).fill(0x226bb0);inventory.addChild(b);createText(inventory,String(item.charges??0),x+size-9,y+8,11,0xffffff);}
         if(selection?.item===item)inventory.addChild(new Graphics().roundRect(x-2,y-2,size+4,size+4,6).stroke({color:0xffdf90,width:2}));
       }
     }
@@ -277,6 +312,7 @@ export async function gameScreen() {
         if(!indices.length)return;
         const item=run.active[indices[0]],at=pinSlot(side,i),x=at.x-pinSize/2,y=at.y-pinSize/2;
         const v=itemCard(inventory,item,x,y,pinSize,()=>{});
+        v.hitArea=new Rectangle(-7,-2,pinSize+14,pinSize+4);
         v.removeAllListeners('pointertap');
         v.on('pointertap',e=>{
           e.stopPropagation();
@@ -284,21 +320,20 @@ export async function gameScreen() {
             void destroyPinned(item,indices[indices.length-1],at);
           }else if(selection)cancel();else promptLabel.text=tr(item.name)+' · '+tr(item.effect);
         });
-        if(indices.length>1){
-          const badge=new Container();badge.position.set(x+19,y);badge.eventMode='none';
-          badge.addChild(new Graphics().roundRect(0,0,15,14,4).fill(0x102b27).stroke({color:0xc9a66c,width:1}));
-          createText(badge,String(indices.length),7.5,7,10);inventory.addChild(badge);
-        }
+        const badge=(value:number,right:boolean)=>{const b=new Container();b.position.set(x+(right?19:-2),y-3);b.eventMode='none';b.addChild(new Graphics().roundRect(0,0,15,14,4).fill(right?0x226bb0:0xd2a83f));createText(b,String(value),7.5,7,10,right?0xffffff:0x102b27);inventory.addChild(b);};
+        if(indices.length>1)badge(indices.length,false);
+        if(item.roundsLeft!==undefined)badge(item.roundsLeft,true);
       });
     }
+
     curseLabel.text=tr(run.curse?`${run.curse.name}\n${run.curse.effect}`:'');
-    useButton.visible=!!selection&&!selection.armed&&!busy&&phase==='player'&&!modal.visible;
-    setInteractiveEnabled(useButton,!!selection&&!busy&&phase==='player');
-    sellButton.visible=useButton.visible;setInteractiveEnabled(sellButton,sellButton.visible);if(selection)sellButton.setText(`Sell · ${sellPrice(selection.item)}`);
+    useButton.visible=!selection?.armed&&!busy&&phase==='player'&&!modal.visible;
+    setInteractiveEnabled(useButton,!!selection&&!passiveTrump(selection.item)&&!busy&&phase==='player');
+    sellButton.visible=useButton.visible;setInteractiveEnabled(sellButton,sellButton.visible&&!!selection);if(!selection)sellButton.setText('Sell');if(selection)sellButton.setText(selection.item.id==='cocoon'&&(selection.item.charges??0)>0?'Redeem':`Sell · ${sellPrice(selection.item)}`);
     scene.addChild(motionLayer,modal);
   }
   async function destroyPinned(item:Item,index:number,at:{x:number;y:number}){
-    const prior=busy; busy=true; breakingPin=index; refresh(); await motion.burst(item,at,pinSize); bossEffects.delete(run.active[index]);run.active.splice(index,1); breakingPin=undefined; await complete(); busy=prior; updateDrawingState();
+    const prior=busy; busy=true; breakingPin=index; refresh(); await motion.burst(item,at,pinSize); bossEffects.delete(run.active[index]);run.active.splice(index,1); syncSlots(); breakingPin=undefined; await complete(); busy=prior; updateDrawingState();
   }
   async function complete(afterUse?:()=>Promise<void>){
     if(!selection)return;
@@ -316,7 +351,7 @@ export async function gameScreen() {
   function selectItem(item:Item){if(busy||phase!=='player'||modal.visible)return;if(selection?.item===item){cancel();return;}selection={item,armed:false};promptLabel.text=tr(item.effect);refresh();}
   async function activate(){
     if(!selection||selection.armed||busy||phase!=='player')return;
-    const item=selection.item;selection.armed=true;
+    const item=selection.item;if(passiveTrump(item)){cancel();return;}selection.armed=true;
     if(item.id==='hammer'){
       const others=run.trump.filter(c=>c!==item);
       if(others.length<2){cancel();promptLabel.text=tr('Requires at least 2 other Trump Cards');return;}
@@ -332,7 +367,7 @@ export async function gameScreen() {
       return;
     }
     if(item.id==='echo'){
-      const copy=lastUsedTrump.player?{...lastUsedTrump.player}:undefined;
+      const copy=lastUsedTrump.player?{...lastUsedTrump.player,charges:undefined}:undefined;
       if(!copy){cancel();promptLabel.text=tr('No Trump Card to copy');return;}
       busy=true;
       try{
@@ -346,9 +381,13 @@ export async function gameScreen() {
       }finally{busy=false;refresh();}
       return;
     }
+    if(item.id==='oracle'){if(!deck.length){cancel();return;}await complete(async()=>{deck.slice(-2).forEach(c=>oracleRevealed.add(key(c)));refresh();});return;}
+    if(item.id==='infernal'){if(playerHP<=1){cancel();promptLabel.text=tr('Cannot use at 1 HP');return;}busy=true;try{await complete(async()=>{playerHP=Math.max(1,playerHP-Math.max(1,Math.floor(playerHP/2)));run.permSlots+=1;});}finally{busy=false;refresh();}return;}
+    if(item.id==='lantern'){const hiddenCard=bossViews.find(v=>v.faceDown)?.card;if(!hiddenCard){cancel();promptLabel.text=tr('No hidden boss card');return;}promptLabel.text=tr('Select one of your cards to compare');refresh();return;}
     if(item.type==='Lasting'){
+      if((item.id==='satchel'||item.id==='lifeline')&&owned(item.id,'player')){cancel();return;}
       run.active.push(item);
-      if(item.id==='satchel')run.extra=Math.max(run.extra,3);
+      if(item.id==='satchel')run.extra=1;if(item.id==='lifeline')item.roundsLeft=3;
       await complete();
       updateDrawingState();
       return;
@@ -363,13 +402,20 @@ export async function gameScreen() {
       return;
     }
     if(item.id==='midas'){if(!deck.length||boss.length>=5){cancel();promptLabel.text=tr('Opponent cannot draw more cards');return;}busy=true;try{await complete();await forceMidasDraws('player');}finally{busy=false;updateDrawingState();}return;}
-    if(item.id==='pandora'){busy=true;try{await complete();for(let j=0;j<2;j++){const reward=randomItem(trump);const index=run.trump.length;if(run.add(reward)){hiddenSlot=index;refresh();try{await motion.receive(reward,playerSlot(index),playerTrumpSize);}finally{hiddenSlot=-1;refresh();}}}}finally{busy=false;refresh();}return;}
+    if(item.id==='pandora'){busy=true;try{await complete();for(let j=0;j<2;j++)if(hasTrumpSpace('player'))await grantTrump('player',randomItem(trump.filter(t=>t.rarity==='Common'||t.rarity==='Rare')));}finally{busy=false;refresh();}return;}
     if(item.id==='defy'){const i=lastDraw?player.indexOf(lastDraw):-1;if(i<0||!deck.length){cancel();promptLabel.text=tr('No draw to replace');return;}busy=true;try{await complete();discarded.push(...player.splice(i,1));rebuildHands();await deal('player');}finally{busy=false;updateDrawingState();refresh();}return;}
     if(item.id==='minium'){if(![...player,...boss].some(visibleAce)){cancel();promptLabel.text=tr('No eligible face-up Ace');return;}promptLabel.text=tr('Select a face-up Ace');refresh();return;}
-    promptLabel.text=tr(item.id==='gordian'?'Select an active effect':item.id==='trojan'?'Select one of your cards':item.id==='moirai'?'Select a card from either hand':'Select a card to nullify');refresh();
+    promptLabel.text=tr(item.id==='gordian'?'Select an active effect':item.id==='trojan'?'Select one of your cards':item.id==='moirai'?'Select a card from either hand':item.id==='lantern'?'Select one of your cards to compare':'Select a card to destroy');refresh();
   }
-  async function handTarget(c:Card){if(busy||phase!=='player')return;const side=player.includes(c)?player:boss;if(selection){if(!selection.armed){cancel();return;}const id=selection.item.id;if(id==='minium'){if(!visibleAce(c)){promptLabel.text=tr('Select an eligible face-up Ace');return;}c.aceOne=true;}else if(id==='argus')c.nullified=true;else if(id==='trojan'){if(side!==player||boss.length>=5||player.length<=1){cancel();return;}player.splice(player.indexOf(c),1);c.owner='boss';boss.push(c);}else if(id==='moirai'){if(!selection.first){selection.first=c;promptLabel.text=tr('Select a card from the other hand');return;}const a=selection.first;const other=player.includes(a)?player:boss;if(other===side){cancel();return;}const i=other.indexOf(a),j=side.indexOf(c);other[i]=c;side[j]=a;c.owner=other===player?'player':'boss';a.owner=side===player?'player':'boss';}else {cancel();return;}rebuildHands();await complete();updateDrawingState();return;}if(side===player&&c.buff==='hologram'){c.delta=c.delta===2?-2:2;rebuildHands();refresh();}}
+  async function handTarget(c:Card){if(busy||phase!=='player')return;const side=player.includes(c)?player:boss;if(selection){if(!selection.armed){cancel();return;}const id=selection.item.id;if(id==='minium'){if(!visibleAce(c)){promptLabel.text=tr('Select an eligible face-up Ace');return;}c.aceOne=true;}else if(id==='argus'){side.splice(side.indexOf(c),1);discarded.push(c);}else if(id==='trojan'){if(side!==player||boss.length>=5||player.length<=1){cancel();return;}player.splice(player.indexOf(c),1);c.owner='boss';boss.push(c);}else if(id==='moirai'){if(!selection.first){selection.first=c;promptLabel.text=tr('Select a card from the other hand');return;}const a=selection.first;const other=player.includes(a)?player:boss;if(other===side){cancel();return;}const i=other.indexOf(a),j=side.indexOf(c);other[i]=c;side[j]=a;c.owner=other===player?'player':'boss';a.owner=side===player?'player':'boss';}else if(id==='lantern'){if(side!==player){promptLabel.text=tr('Select one of your cards to compare');return;}const hiddenCard=bossViews.find(v=>v.faceDown)?.card;if(!hiddenCard){cancel();promptLabel.text=tr('No hidden boss card');return;}const hiddenValue=singleCardValue(hiddenCard,'boss');const compareValue=singleCardValue(c,'player');status.text=tr(hiddenValue>=compareValue?'Hidden card is higher':'Hidden card is lower');}else {cancel();return;}rebuildHands();await complete();updateDrawingState();return;}if(side===player&&c.buff==='hologram'){c.delta=c.delta===2?-2:2;rebuildHands();refresh();}}
   function rebuildHands(){const hiddenKeys=new Set(bossViews.filter(v=>v.faceDown).map(v=>key(v.card)));for(const [cards,views,layer,y] of [[player,playerViews,playerLayer,430],[boss,bossViews,bossLayer,134]] as const){clearChildren(layer);views.length=0;const left=LEFT+(TABLE_W-(cards.length*112+(cards.length-1)*14))/2;cards.forEach((c,i)=>{const v=new PlayingCard(c,layer===bossLayer&&(run.curse?.id==='hidden'||hiddenKeys.has(key(c))));v.position.set(left+i*126,y);layer.addChild(v);views.push(v);wireCard(v,c);});}}
+  function singleCardValue(card:Card, side:Side){
+    const crown=owned('crown',side)&&['J','Q','K'].includes(card.rank);
+    if(card.rank==='A') return card.aceOne?1:11;
+    if(crown) return 11;
+    if(['J','Q','K'].includes(card.rank)) return 10;
+    return Number(card.rank);
+  }
   function wireCard(v:PlayingCard,c:Card){v.eventMode='static';v.cursor='pointer';v.on('pointertap',e=>{e.stopPropagation();handTarget(c);});if(c.owner==='player'&&c.buff==='mirror'){let x=0;v.on('pointerdown',e=>{x=e.global.x;});v.on('pointerup',e=>{if(Math.abs(e.global.x-x)<15||busy||phase!=='player')return;const i=player.indexOf(c),j=Math.max(0,Math.min(player.length-1,i+(e.global.x>x?1:-1)));player.splice(i,1);player.splice(j,0,c);rebuildHands();refresh();});}}
   // Game state.
   let deck: Card[] = [], player: Card[] = [], boss: Card[] = [];
@@ -470,6 +516,8 @@ export async function gameScreen() {
     bossScore.set(boss.length ? bossViews.some(v=>v.faceDown)?bossViews.every(v=>v.faceDown)?'? points':`${evaluate(bossViews.filter(v=>!v.faceDown).map(v=>v.card),roundRules()).score} + ? points`:label(boss,roundRules()):'');
     playerScore.set(player.length ? label(player,roundRules()) : '');refreshInventory();
     pileCards.forEach((c, i) => c.visible = i < Math.ceil(deck.length / 52 * 5));
+    const known=deck.slice(-2).reverse().filter(c=>oracleRevealed.has(key(c)));
+    const signature=known.map(key).join(',');if(signature!==revealSignature){revealSignature=signature;clearChildren(revealedPile);known.slice().reverse().forEach((card,i)=>{const v=new PlayingCard(card,false);v.setAnimationEnabled(false);v.position.set(known.length===2&&i===0?96:0,known.length===2&&i===0?-22:0);revealedPile.addChild(v);});}
     deckHint.alpha = busy ? .4 : 1;
     pile.cursor = busy ? 'default' : 'pointer';
     setInteractiveEnabled(hit, !selection && !modal.visible && !busy && phase === 'player' && !drawingClosed && player.length < 5);
@@ -478,7 +526,8 @@ export async function gameScreen() {
     setInteractiveEnabled(next, next.visible && !selection && !modal.visible && !busy && (phase === 'done' || phase === 'player'));
     setInteractiveEnabled(menuButton,!busy&&!modal.visible&&!selection);
     if(!inMenu&&scene.visible&&!busy&&phase==='player'&&!selection)checkpoint('round');
-    next.setText(phase === 'player' ? 'End Bind' : outcome === 'cleared' ? 'Visit Shop' : outcome === 'victory' || outcome === 'defeat' ? 'Restart Run' : 'New Round');
+    const endLabel=phase === 'player' ? 'End Bind' : outcome === 'cleared' ? 'Visit Shop' : outcome === 'victory' || outcome === 'defeat' ? 'Restart Run' : 'New Round';
+    next.setText(endLabel);
   }
 
   const tween = (ms: number, update: (p: number) => void) => animate(app.ticker, ms, update);
@@ -497,7 +546,7 @@ export async function gameScreen() {
 
   async function deal(to: 'player' | 'boss', hidden = false, index = deck.length-1) {
     hidden=hidden||(to==='boss'&&run.curse?.id==='hidden');
-    const card = index>=0 ? deck.splice(index,1)[0] : undefined; if (!card) return; playSound('taking-card'); card.owner=to;if(to==='player'){lastDraw=card;if(card.buff==='lucky'&&random()<.25)run.add(randomItem(trump));}
+    const card = index>=0 ? deck.splice(index,1)[0] : undefined; if (!card) return; oracleRevealed.delete(key(card)); playSound('taking-card'); card.owner=to;if(to==='player'){lastDraw=card;if(card.buff==='lucky'&&random()<.25&&hasTrumpSpace('player'))run.add(randomItem(trump));}
     const cards = to === 'player' ? player : boss;
     const views = to === 'player' ? playerViews : bossViews;
     const layer = to === 'player' ? playerLayer : bossLayer;
@@ -533,26 +582,29 @@ export async function gameScreen() {
     const lastBossCard=boss[boss.length-1];
     const eligible=(item:Item)=>{
       switch(item.id){
+        case 'cocoon':case 'market':case 'oracle':case 'lantern':return false;
+        case 'royal':return royalHand(boss);
         case 'hammer':return bossTrump.length>=3;
         case 'pan':return bossHP<=bossMaxHP(level,bind,run.curse)-2;
         case 'midas':return player.length<5&&deck.length>0;
         case 'echo':return !!lastUsedTrump.boss&&bossTrump.length<bossTrumpLimit();
         case 'minium':return boss.some(c=>visibleAce(c)&&evaluate(boss.map(a=>a===c?{...a,aceOne:true}:a),roundRules()).kind!=='bust'&&kind==='bust')||playerViews.some(v=>!v.faceDown&&eligibleAce(v.card)&&evaluate(player.map(a=>a===v.card?{...a,aceOne:true}:a),roundRules()).score<evaluate(player,roundRules()).score);
-        case 'argus':return player.some(c=>!c.nullified);
+        case 'argus':return player.length>0||boss.length>0;
         case 'trojan':return visibleBossCards.length>0&&boss.length>1&&player.length<5&&score>roundRules().target-4;
         case 'moirai':return visibleBossCards.length>0&&player.length>0&&kind==='bust';
         case 'defy':return kind==='bust'&&visibleBossCards.includes(lastBossCard)&&deck.length>0;
         case 'gordian':return run.active.some(i=>!bossEffects.has(i));
-        case 'pandora':return bossTrump.length<bossTrumpLimit();
+        case 'pandora':return hasTrumpSpace('boss');
+        case 'infernal':return bossHP>1; 
         case 'third':case 'fifth':case 'seventh':return boss.length<5&&score<=roundRules().target-7&&deck.some(c=>c.rank===({third:'3',fifth:'5',seventh:'7'} as Record<string,string>)[item.id]);
-        case 'heaven':return kind==='bust'&&score<=24;
-        case 'tartarus':return score<=18&&score>=15;
+        case 'heaven':return kind==='bust'&&score<=26;
+        case 'tartarus':return score<=16&&score>=13;
         case 'anubis':return score<=13;
         case 'trident':case 'rubicon':case 'ares':return kind==='xi-dach'||kind==='five'||(kind==='normal'&&score>=19);
         case 'crown':return boss.some(c=>['J','Q','K'].includes(c.rank));
-        case 'satchel':return bossExtraRounds<=1;
+        case 'satchel':return !owned('satchel','boss');
         case 'ambrosia':return bossHP<bossMaxHP(level,bind,run.curse)&&kind!=='bust'&&(kind!=='normal'||score>=17);
-        case 'lifeline':return bossHP===1;
+        case 'lifeline':return bossHP*2<bossMaxHP(level,bind,run.curse)&&!owned('lifeline','boss');
         case 'faust':return false;
         default:return item.type==='Lasting';
       }
@@ -564,21 +616,22 @@ export async function gameScreen() {
     let target:{x:number;y:number}|undefined;
     if(item.type==='Lasting'){
       const effect={...item};bossEffects.add(effect);run.active.push(effect);flyingPin=item.id;target=effectSlot('boss',item.id);
-      if(item.id==='satchel')bossExtraRounds=Math.max(bossExtraRounds,3);
+      if(item.id==='satchel')bossExtraRounds=1;if(item.id==='lifeline')effect.roundsLeft=3;
     }
     refresh();try{await motion.use(item,from,target,48,pinSize);}finally{bossTrump.splice(i,1);bossHiddenSlot=-1;flyingPin=undefined;refresh();}
     const pick=<T,>(a:T[])=>a[Math.floor(random()*a.length)];
-    if(item.id==='hammer'){const old=[...bossTrump];bossTrump=[];refresh();await Promise.all(old.map((c,j)=>motion.burst(c,bossSlot(j),48)));pending.boss.unshift(randomItem(trump.filter(c=>c.rarity==='Legendary')));lastUsedTrump.boss={...item};}
+    if(item.id==='hammer'){const old=[...bossTrump];bossTrump=[];refresh();await Promise.all(old.map((c,j)=>motion.burst(c,bossSlot(j),48)));if(hasTrumpSpace('boss'))await grantTrump('boss',randomItem(trump.filter(c=>c.rarity==='Legendary')));lastUsedTrump.boss={...item};}
     if(item.id==='echo'){const copy=lastUsedTrump.boss?{...lastUsedTrump.boss}:undefined;if(copy&&bossTrump.length<bossTrumpLimit()){bossTrump.push(copy);lastUsedTrump.boss={...copy};bossHiddenSlot=bossTrump.length-1;refresh();await motion.receive(copy,bossSlot(bossHiddenSlot),48);bossHiddenSlot=-1;refresh();}return true;}
     if(item.id==='pan')await animateHeal('boss');
     if(item.id==='midas')await forceMidasDraws('boss');
     if(item.id==='minium'){const own=boss.filter(c=>visibleAce(c)&&kind==='bust'&&evaluate(boss.map(a=>a===c?{...a,aceOne:true}:a),roundRules()).kind!=='bust');const targets=own.length?own:playerViews.filter(v=>!v.faceDown&&eligibleAce(v.card)&&evaluate(player.map(a=>a===v.card?{...a,aceOne:true}:a),roundRules()).score<evaluate(player,roundRules()).score).map(v=>v.card);if(targets.length){pick(targets).aceOne=true;rebuildHands();}}
-    if(item.id==='argus'){pick(player.filter(c=>!c.nullified)).nullified=true;rebuildHands();}
+    if(item.id==='argus'){const targets=[...player,...boss];if(targets.length){const victim=pick(targets);(player.includes(victim)?player:boss).splice((player.includes(victim)?player:boss).indexOf(victim),1);discarded.push(victim);rebuildHands();}}
     if(item.id==='trojan'){const c=pick(visibleBossCards);boss.splice(boss.indexOf(c),1);c.owner='player';player.push(c);rebuildHands();}
     if(item.id==='moirai'){const a=pick(visibleBossCards),b=pick(player);boss[boss.indexOf(a)]=b;player[player.indexOf(b)]=a;a.owner='player';b.owner='boss';rebuildHands();}
     if(item.id==='defy'){discarded.push(boss.pop()!);rebuildHands();await deal('boss');}
-    if(item.id==='gordian'){const victim=pick(run.active.filter(c=>!bossEffects.has(c)));const k=run.active.indexOf(victim);const at=effectSlot('player',victim.id);breakingPin=k;refresh();await motion.burst(victim,at,pinSize);run.active.splice(k,1);breakingPin=undefined;}
-    if(item.id==='pandora'){for(let j=0;j<2;j++)pending.boss.push(randomItem(trump));}
+    if(item.id==='gordian'){const victim=pick(run.active.filter(c=>!bossEffects.has(c)));const k=run.active.indexOf(victim);const at=effectSlot('player',victim.id);breakingPin=k;refresh();await motion.burst(victim,at,pinSize);run.active.splice(k,1);syncSlots();breakingPin=undefined;}
+    if(item.id==='pandora'){for(let j=0;j<2;j++)if(hasTrumpSpace('boss'))await grantTrump('boss',randomItem(trump.filter(t=>t.rarity==='Common'||t.rarity==='Rare')));}
+    if(item.id==='infernal'){bossHP=Math.max(1,bossHP-Math.max(1,Math.floor(bossHP/2)));bossExtraRounds+=1;}
     const rank=({third:'3',fifth:'5',seventh:'7'} as Record<string,string>)[item.id];
     if(rank){const candidates=deck.map((c,i)=>({c,i})).filter(x=>x.c.rank===rank);if(candidates.length)await deal('boss',false,pick(candidates).i);}
     if(item.id!=='faust'&&item.id!=='echo')lastUsedTrump.boss={...item};
@@ -586,8 +639,9 @@ export async function gameScreen() {
   }
 
 
-  function playerTerminal() { return evaluate(player,roundRules()).kind !== 'normal'; }
-  function bossTerminal() { return evaluate(boss,roundRules()).kind !== 'normal'; }
+  function royalHand(hand:Card[]){return ['J','Q','K'].every(rank=>hand.some(c=>c.rank===rank&&!c.nullified));}
+  function playerTerminal() { return (owned('royal','player')&&royalHand(player))||evaluate(player,roundRules()).kind !== 'normal'; }
+  function bossTerminal() { return (owned('royal','boss')&&royalHand(boss))||evaluate(boss,roundRules()).kind !== 'normal'; }
   function updateBossDrawingState() {
     bossDrawingClosed = bossEndConfirmed || bossTerminal() || !deck.length;
   }
@@ -595,11 +649,28 @@ export async function gameScreen() {
   type DamageChip={side:Side;kind:ChipKind;blocked:boolean;noticeSide?:Side;noticeKind?:string};
   // Display the exact pre-shield stake and bonuses, then consume only actual damage.
   function damageChips(side:Side,raw:number,actual:number,winnerKind:string,loserKind:string):DamageChip[]{
-    const burnBonus=winnerKind==='xi-dach'?3:winnerKind==='five'?2:0;
+    const burnBonus=winnerKind==='xi-dach'||winnerKind==='five'?2:0;
     const bustBonus=loserKind==='bust'&&raw>run.stake?1:0;
     const burn=raw>=run.stake+bustBonus+burnBonus?burnBonus:0;
     const kinds:ChipKind[]=[...Array<ChipKind>(Math.max(0,raw-bustBonus-burn)).fill('base'),...Array<ChipKind>(bustBonus).fill('bust'),...Array<ChipKind>(burn).fill('blackjack')];
     return kinds.map((kind,i)=>({side,kind,blocked:i>=actual,noticeSide:kind==='bust'?side:kind==='blackjack'?(side==='player'?'boss':'player'):undefined,noticeKind:kind==='bust'?'bust':kind==='blackjack'?winnerKind:undefined}));
+  }
+  async function animateAmbrosia(side:Side){
+    settlementChips=true;const count=Math.max(0,Math.floor(run.stake));
+    const meter=side==='player'?playerHPMeter:bossHPMeter;
+    const cap=side==='player'?run.maxHP:bossMaxHP(level,bind,run.curse);
+    const gap=Math.min(4,168/(cap*2)),width=Math.min(19,(168-(cap-1)*gap)/cap);
+    try{chipHolder.set(count);await tween(180,p=>{for(const c of chipHolder.children)c.scale.x=Math.max(.03,1-p);});
+      chipHolder.set(Array<ChipKind>(count).fill('hp'));
+      await tween(180,p=>{for(const c of chipHolder.children)c.scale.x=Math.max(.03,p);});
+      for(let i=0;i<count;i++){const hp=side==='player'?playerHP:bossHP;if(hp>=cap)break;
+        const from=chipHolder.source(i),target={x:meter.wrap.x+hp*(width+gap)+width/2,y:meter.wrap.y+5};
+        const chip=chipHolder.chip(chipHolder.chipSize,'hp');chipHolder.hide(i);motionLayer.addChild(chip);
+        try{await tween(280,p=>{const t=ease(p);chip.position.set(from.x+(target.x-from.x)*t+26*Math.sin(Math.PI*p),from.y+(target.y-from.y)*t);chip.scale.set(1-.6*p);});}finally{chip.destroy({children:true});}
+        if(side==='player')playerHP=Math.min(cap,playerHP+1);else bossHP=Math.min(cap,bossHP+1);
+        meter.set(side==='player'?playerHP:bossHP,cap);stakeValue.text=tr(`${count-i-1} HP`);
+      }
+    }finally{chipHolder.set([]);stakeValue.text=tr('0 HP');}
   }
   async function animateHeal(side:Side,amount=2,source?:{x:number;y:number}){
     const meter=side==='player'?playerHPMeter:bossHPMeter;
@@ -679,30 +750,33 @@ export async function gameScreen() {
     const playerTie=owned('minotaur','player'),bossTie=owned('minotaur','boss');
     const base=roundDamage(player,boss,roundRules(),run.stake,owned('aegis','player'),playerTie&&!bossTie);
     const reversed= bossTie&&!playerTie ? roundDamage(boss,player,roundRules(),run.stake,owned('aegis','boss'),true):undefined;
-    const result=reversed?-reversed.result:base.result;
-    const playerDamage=reversed? (owned('aegis','player')?Math.ceil(reversed.bossDamage/2):reversed.bossDamage):base.playerDamage;
-    const bossDamage=reversed?reversed.playerDamage:owned('aegis','boss')&&base.result>0?Math.ceil(base.bossDamage/2):base.bossDamage;
+    const royalPlayer=owned('royal','player')&&royalHand(player),royalBoss=owned('royal','boss')&&royalHand(boss);
+    const royalResult=Number(royalPlayer)-Number(royalBoss);
+    const result=royalResult|| (reversed?-reversed.result:base.result);
+    let playerDamage=reversed? (owned('aegis','player')?shieldDamage(reversed.bossDamage):reversed.bossDamage):base.playerDamage;
+    let bossDamage=reversed?reversed.playerDamage:owned('aegis','boss')&&base.result>0?shieldDamage(base.bossDamage):base.bossDamage;
     const handKind=evaluate(player,roundRules()).kind;
     if(result>0)bindStats.wins++;
     if(handKind==='xi-dach')bindStats.blackjacks++;
     if(handKind==='five')bindStats.five++;
-    const beforeGold=run.gold;if(result>0&&owned('faust','player')){run.gold+=15;bindStats.faustGold=(bindStats.faustGold??0)+15;}else if(result<0&&owned('faust','player'))run.gold=Math.max(0,run.gold-4);for(const c of player){if(c.buff==='lucky'&&random()<.2)run.gold+=5;if(c.buff==='hologram'&&random()<.25)run.deck=run.deck.filter(d=>key(d)!==key(c));}
+    const beforeGold=run.gold;if(result>0&&owned('faust','player')){const gain=Math.max(15,run.gold);run.gold+=gain;bindStats.faustGold=(bindStats.faustGold??0)+gain;}else if(result<0&&owned('faust','player'))run.gold=Math.max(0,run.gold-Math.max(4,Math.ceil(run.gold/2)));for(const c of player){if(c.buff==='lucky'&&random()<.2)run.gold+=5;if(c.buff==='hologram'&&random()<.25)run.deck=run.deck.filter(d=>key(d)!==key(c));}
     if(result<0&&run.curse?.id==='gold')run.gold=Math.max(0,run.gold-1);
     refresh();
     const raw= reversed ? roundDamage(boss,player,roundRules(),run.stake,false,true) : roundDamage(player,boss,roundRules(),run.stake,false,playerTie&&!bossTie);
-    const rawPlayer=reversed?raw.bossDamage:raw.playerDamage,rawBoss=reversed?raw.playerDamage:raw.bossDamage;
+    let rawPlayer=reversed?raw.bossDamage:raw.playerDamage,rawBoss=reversed?raw.playerDamage:raw.bossDamage;
+    if(royalResult){const bk=evaluate(boss,roundRules()).kind;rawPlayer=royalResult<0?run.stake+(handKind==='bust'?1:0)+(bk==='five'||bk==='xi-dach'?2:0):0;rawBoss=royalResult>0?run.stake+(bk==='bust'?1:0)+(handKind==='five'||handKind==='xi-dach'?2:0):0;}
+    playerDamage=owned('aegis','player')?shieldDamage(rawPlayer):rawPlayer;bossDamage=owned('aegis','boss')?shieldDamage(rawBoss):rawBoss;
+    if(result>0&&owned('ambrosia','player'))rawBoss=bossDamage=0;
+    if(result<0&&owned('ambrosia','boss'))rawPlayer=playerDamage=0;
     const bossKind=evaluate(boss,roundRules()).kind;
     const plan=[...damageChips('player',rawPlayer,playerDamage,bossKind,handKind),...damageChips('boss',rawBoss,bossDamage,handKind,bossKind)];
     if(playerDamage>0)bindStats.noDamage=false;
     const playerBeforeHP=playerHP,bossBeforeHP=bossHP;
-    await animateSettlement(plan);
-    const actualPlayerLoss=playerBeforeHP-playerHP,actualBossLoss=bossBeforeHP-bossHP;
-    // Only the winner who owns Ambrosia heals; bonuses and shields do not change the stake.
     const winner:Side|undefined=result>0?'player':result<0?'boss':undefined;
-    if(winner&&owned('ambrosia',winner)){
-      const copies=run.active.filter(i=>i.id==='ambrosia'&&(bossEffects.has(i)===(winner==='boss'))).length;
-      await animateHeal(winner,Math.floor(run.stake/2)*copies,effectSlot(winner,'ambrosia'));
-    }
+    if(winner&&owned('ambrosia',winner))await animateAmbrosia(winner);else await animateSettlement(plan);
+    const actualPlayerLoss=Math.max(0,playerBeforeHP-playerHP),actualBossLoss=Math.max(0,bossBeforeHP-bossHP);
+    // Only the winner who owns Ambrosia heals; bonuses and shields do not change the stake.
+
     const damage = actualPlayerLoss && actualBossLoss ? `Player loses ${actualPlayerLoss} HP · Boss loses ${actualBossLoss} HP` : actualPlayerLoss ? `Player loses ${actualPlayerLoss} HP` : actualBossLoss ? `Boss loses ${actualBossLoss} HP` : 'No damage';
     if (playerHP === 0) {
       outcome = 'defeat'; status.text = tr(`Game Over · ${damage}`);
@@ -717,12 +791,15 @@ export async function gameScreen() {
     refresh();
     // Keep the result and updated HP visible before clearing lasting effects.
     await sleep(1800);
-    const pins = (['player','boss'] as const).flatMap(side=>effectIds(side).map(id=>({item:run.active.find(i=>i.id===id&&effectSide(i)===side)!,at:effectSlot(side,id)})));
-    if (pins.length) {
-      run.active.length = 0;bossEffects.clear();
-      refresh();
-      await Promise.all(pins.map(({item,at}) => motion.burst(item,at,pinSize)));
-    }
+    const priorSlots=run.trumpUsed;growCrucibles(run.trump,run.trumpLimit);refresh();
+    for(let i=priorSlots;i<run.trumpUsed;i++){const copy=crucibleSlots(run.trump)[i];if(copy)await motion.receive(copy,playerSlot(i),playerTrumpSize);}
+    for(const item of run.active)if(item.id==='lifeline')item.roundsLeft=(item.roundsLeft??3)-1;
+    const keep=(item:Item)=>outcome==='playing'&&(item.id==='satchel'||(item.id==='lifeline'&&(item.roundsLeft??0)>0));
+    const expired=run.active.filter(i=>!keep(i));
+    const pins=expired.filter((i,j)=>expired.findIndex(t=>t.id===i.id&&effectSide(t)===effectSide(i))===j&&!run.active.some(t=>t.id===i.id&&effectSide(t)===effectSide(i)&&keep(t))).map(item=>({item,at:effectSlot(effectSide(item),item.id)}));
+    run.active=run.active.filter(keep);for(const item of expired)bossEffects.delete(item);
+    syncSlots();refresh();
+    await Promise.all(pins.map(({item,at})=>motion.burst(item,at,pinSize)));
     busy = false;
     if (outcome === 'cleared' || outcome === 'victory') { showRewards(); return; }
     if (outcome === 'defeat') { deleteSave();latestSave=undefined;refresh(); return; }
@@ -736,7 +813,7 @@ export async function gameScreen() {
   async function forceMidasDraws(caster: Side) {
     const opponent: Side = caster === 'player' ? 'boss' : 'player';
     const hand = opponent === 'boss' ? boss : player;
-    for (let i = 0; i < 2 && deck.length && hand.length < 5; i++) {
+    for (let i = 0; i < 1 && deck.length && hand.length < 5; i++) {
       await deal(opponent);
     }
   }
@@ -749,7 +826,7 @@ export async function gameScreen() {
     const bossUsedTrump=await bossUseTrump();
     updateBossDrawingState();
     if (!bossDrawingClosed) {
-      while(deck.length&&boss.length<5&&evaluate(boss,roundRules()).kind==='normal'&&evaluate(boss,roundRules()).score<17){await deal('boss');}
+      while(!bossTerminal()&&deck.length&&boss.length<5&&evaluate(boss,roundRules()).kind==='normal'&&evaluate(boss,roundRules()).score<17){await deal('boss');}
       if(!bossTerminal()&&deck.length)bossEndConfirmed=true;
       updateBossDrawingState();
     }
@@ -764,7 +841,7 @@ export async function gameScreen() {
   async function settle() {
     phase = 'boss'; busy = true; status.text = tr('Revealing hands…'); refresh();
     for (const c of bossViews) await flip(c);
-    if(run.curse?.id==='nullify'){nullifyRandom(player);nullifyRandom(boss);rebuildHands();for(const c of bossViews)await flip(c);}
+    if(run.curse?.id==='nullify'){nullifyHighest(player,roundRules());nullifyHighest(boss,roundRules());rebuildHands();for(const c of bossViews)await flip(c);}
     await finish();
   }
 
@@ -774,7 +851,7 @@ export async function gameScreen() {
     busy = true; phase = 'boss'; status.text = tr('');
     refresh();
 
-    if (action === 'hit') {await deal('player');if(run.curse?.id==='double'&&random()<1/3&&player.length<5&&deck.length)await deal('player');} else playerStands++;
+    if (action === 'hit') {await deal('player');if(run.curse?.id==='double'&&random()<1/4&&player.length<5&&deck.length)await deal('player');} else playerStands++;
 
     await bossUseTrump();
     // Each side closes its own draw phase independently.
@@ -812,16 +889,16 @@ export async function gameScreen() {
   async function start() {
     if (busy) return;
     busy = true; phase = 'dealing'; settlementChips=false;
-    if(bindStarted){if(run.extra>0)run.extra--;if(bossExtraRounds>0)bossExtraRounds--;}
+
     // End Bind confirmations belong to the previous round, never the new deal.
     playerEndConfirmed=false; bossEndConfirmed=false;
     drawingClosed=false; bossDrawingClosed=false; playerStands = 0; bossStands = 0;
-    bossNotice.reset();playerNotice.reset();run.resetRound();bossEffects.clear();selection=undefined;promptLabel.text=tr('');discarded=[];lastDraw=undefined;deck = makeDeck(run.deck); player = []; boss = [];
+    bossNotice.reset();playerNotice.reset();selection=undefined;promptLabel.text=tr('');discarded=[];lastDraw=undefined;oracleRevealed.clear();deck = makeDeck(run.deck); player = []; boss = [];
     for (const layer of [playerLayer, bossLayer]) clearChildren(layer);
     playerViews.length = 0; bossViews.length = 0;
     status.text = tr('Dealing cards…'); refresh();
     if(starterPending && run.trump.length){starterPending=false;hiddenSlot=0;refresh();try{await motion.receive(run.trump[0],playerSlot(0),playerTrumpSize);}finally{hiddenSlot=-1;refresh();}}
-    if(!bindStarted){bindStarted=true;if(run.vouchers.has('jester')){const upgraded=upgradeTrump(run.trump);if(upgraded){status.text=tr(`Jester upgraded ${upgraded.item.name}`);refresh();await motion.receive(upgraded.item,playerSlot(upgraded.index),playerTrumpSize);}}for(let i=0;i<bind+1;i++)pending.boss.push(randomItem(trump));await deliver('boss');}
+    if(!bindStarted){bindStarted=true;for(let i=0;i<bind+1;i++)pending.boss.push(randomItem(trump));await deliver('boss');}
     await deal('player');
     await deal('boss');
     await deal('player');

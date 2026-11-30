@@ -1,8 +1,8 @@
 import {clearChildren,fittedSprite} from '../utils/display';
 import { Assets, Container, Graphics, Texture } from 'pixi.js';
 
-export type ChipKind = 'base' | 'bust' | 'blackjack' | 'shield';
-const paths: Record<ChipKind,string> = {base:'chips',bust:'bust-chip',blackjack:'blackjack-chip',shield:'shield-chip'};
+export type ChipKind = 'base' | 'bust' | 'blackjack' | 'shield' | 'hp';
+const paths: Record<ChipKind,string> = {base:'chips',bust:'bust-chip',blackjack:'blackjack-chip',shield:'shield-chip',hp:'hp-chip'};
 
 /** One chip per HP, with a compact grid that fits the stake panel. */
 export class StakeChips extends Container {
@@ -25,7 +25,7 @@ export class StakeChips extends Container {
       chip.addChild(sprite);
     } else {
       chip.addChild(new Graphics().circle(1, 2, size*.45).fill(0x55321c)
-        .circle(0, 0, size*.45).fill(({base:0xc9a66c,bust:0xb74c40,blackjack:0xe9bd56,shield:0x71b6dc})[kind])
+        .circle(0, 0, size*.45).fill(({base:0xc9a66c,bust:0xb74c40,blackjack:0xe9bd56,shield:0x71b6dc,hp:0x68bd79})[kind])
         .circle(0, 0, size*.31).stroke({color:0x19423a,width:Math.max(1,size*.065)}));
     }
     return chip;

@@ -4,7 +4,7 @@ import { screenPanel } from '../components/ScreenPanel';
 import { createGoldText, createText, createButton, setInteractiveEnabled } from '../components/ui';
 import { Container, Graphics, Ticker } from 'pixi.js';
 
-export type BindStats = { wins: number; blackjacks: number; five: number; noDamage?: boolean; faustGold?: number };
+export type BindStats = { wins: number; blackjacks: number; five: number; noDamage?: boolean; faustGold?: number; interest?: number };
 export function bindGold(bind: number, stats: BindStats) {
   const clear = bind === 2 ? 5 : 3;
   const wins = stats.wins;
@@ -12,8 +12,9 @@ export function bindGold(bind: number, stats: BindStats) {
   const five = stats.five * 2;
   const perfect = stats.noDamage === true ? 5 : 0;
   const faust = stats.faustGold ?? 0;
-  const payable = clear + wins + blackjack + five + perfect;
-  return { clear, wins, blackjack, five, perfect, faust, payable, total: payable + faust };
+  const interest = stats.interest ?? 0;
+  const payable = clear + wins + blackjack + five + perfect + interest;
+  return { clear, wins, blackjack, five, perfect, faust, interest, payable, total: payable + faust };
 }
 
 export function rewardScreen(parent: Container, level: number, name: string,
@@ -32,11 +33,12 @@ export function rewardScreen(parent: Container, level: number, name: string,
     [`Blackjack × ${stats.blackjacks}`, reward.blackjack, true],
     [`Rounds Won × ${stats.wins}`, reward.wins, true],
     ['Perfect Bind', reward.perfect, true],
-    ['Faustian Bargain (already paid)', reward.faust, false],
+    ["Devil's Bargain (already paid)", reward.faust, false],
+    ['Jester Interest', reward.interest, true],
   ];
   const entries=rows.map(([label,value,payable],i)=>{
     const group=new Container();root.addChild(group);
-    const y=178+i*43;
+    const y=173+i*37;
     createText(group,label,350,y,21,0xf6d49d,'left');
     const amount=createGoldText(group,'+0',895,y,23,0xe9bc59);
     group.addChild(new Graphics().rect(350,y+20,580,1).fill(0x446055));

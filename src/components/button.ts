@@ -1,3 +1,4 @@
+import {mobileMode} from './MobileControls';
 import {playSound} from '../utils/audio';
 import {goldCoin} from './GoldCoin';
 import {tr,watchLanguage} from '../game/i18n';
@@ -53,13 +54,13 @@ export class Button extends Container {
     this.title = title;
     const preset = BUTTON_SIZES[options.size ?? 'md'];
     const w = options.width ?? preset.width;
-    const h = options.height ?? preset.height;
+    const h = (options.height ?? preset.height) * (mobileMode()?1.22:1);
     const radius = Math.min(8, h / 2, w / 2);
     this.hitArea = new Rectangle(-w / 2, -h / 2, w, h);
     const fallback = new Graphics().roundRect(-w / 2, -h / 2, w, h, radius).fill(0xc9a66c);
     this.backgroundLayer.addChild(fallback);
     this.labelText = new Text({ text: tr(title), style: {
-      fontFamily: FONT, fontSize: options.fontSize ?? preset.fontSize, fill: options.textColor ?? 0x193a32,
+      fontFamily: FONT, fontSize: (options.fontSize ?? preset.fontSize)*(mobileMode()?1.18:1), fill: options.textColor ?? 0x193a32,
     } });
     const off=watchLanguage(()=>{if(!this.destroyed)this.setText(this.title);});this.once('destroyed',off);
     this.labelText.anchor.set(.5);
